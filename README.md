@@ -1,16 +1,16 @@
 # presence-luks
 
-Une partition LUKS (clé USB, disque) sur un Raspberry Pi / Linux qui **se déverrouille quand ton téléphone est sur le wifi maison** et **se reverrouille quand il part**.
+Auto-unlock a LUKS-encrypted partition (USB drive, disk) on a Raspberry Pi / Linux **while your phone is on your home Wi-Fi**, and lock it again **when the phone leaves**.
 
 ```
-tel sur le wifi  →  ping + MAC vérifiés  →  cryptsetup open + mount
-tel absent ~3 min →  umount + cryptsetup close
+phone on Wi-Fi     →  ping + MAC verified  →  cryptsetup open + mount
+phone gone ~3 min  →  umount + cryptsetup close
 ```
 
-## Installation rapide
+## Quick install
 
 ```bash
-git clone <url-du-repo> presence-luks
+git clone <repo-url> presence-luks
 cd presence-luks
 
 sudo ./install.sh \
@@ -20,93 +20,95 @@ sudo ./install.sh \
   --format
 ```
 
-`--format` **efface** le périphérique, crée une partition LUKS2 + ext4 et te demande une passphrase de secours (à noter !). Sans `--format`, `--device` doit déjà être une partition LUKS (ex. `/dev/sda1`) : l'installateur ajoute juste la clé automatique et le service.
+`--format` **erases** the device, creates a LUKS2 + ext4 partition and asks for a recovery passphrase (write it down!). Without `--format`, `--device` must already be a LUKS partition (e.g. `/dev/sda1`): the installer then only adds the automatic key and the service.
 
-Avant de lancer :
+Before you start:
 
-1. **Identifier la clé** : `lsblk -o NAME,SIZE,MODEL,TRAN,MOUNTPOINT` (cherche `TRAN = usb`).
-2. **IP fixe** pour le tel : réservation DHCP dans ta box (Baux DHCP statiques).
-3. **MAC stable** : en wifi « MAC aléatoire », Android garde une MAC fixe par réseau, mais elle change si tu oublies le réseau. Pour la MAC réelle : Wi-Fi → réseau → Confidentialité → « Utiliser l'adresse MAC du téléphone ».
+1. **Identify the drive**: `lsblk -o NAME,SIZE,MODEL,TRAN,MOUNTPOINT` (look for `TRAN = usb`).
+2. **Fixed IP** for the phone: DHCP reservation in your router (static DHCP leases).
+3. **Stable MAC**: with "random MAC" Wi-Fi, Android keeps one fixed MAC per network, but it changes if you forget the network. For the real MAC: Wi-Fi → network → Privacy → "Use device MAC".
 
 ## Options
 
-| Option | Rôle | Défaut |
+| Option | Purpose | Default |
 |---|---|---|
-| `-d, --device` | Périphérique ou partition (obligatoire) | |
-| `-i, --phone-ip` | IP du téléphone (obligatoire) | |
-| `-m, --phone-mac` | MAC du téléphone (conseillé) | aucune vérif |
-| `--format` | Efface et crée LUKS2 + ext4 | non |
-| `-u, --user` | Propriétaire de `docs/` | utilisateur sudo |
-| `-n, --name` | Nom du mapper LUKS | `usbkey` |
-| `--mount` | Point de montage | `/mnt/usbkey` |
-| `--max-miss` | Absences avant verrouillage | `5` |
-| `--interval` | Secondes entre deux vérifications | `30` |
-| `-y, --yes` | Pas de confirmation pour `--format` | non |
+| `-d, --device` | Device or partition (required) | |
+| `-i, --phone-ip` | Phone IP address (required) | |
+| `-m, --phone-mac` | Phone MAC address (recommended) | no MAC check |
+| `--format` | Erase and create LUKS2 + ext4 | off |
+| `-u, --user` | Owner of the `docs/` folder | sudo user |
+| `-n, --name` | LUKS mapper name | `usbkey` |
+| `--mount` | Mount point | `/mnt/usbkey` |
+| `--max-miss` | Missed checks before locking | `5` |
+| `--interval` | Seconds between checks | `30` |
+| `-y, --yes` | Skip the `--format` confirmation | off |
 
-Délai de verrouillage ≈ `max-miss × (interval + ~3 s)`. Par défaut ~3 min. Monte `--max-miss` si ton tel met son wifi en veille et provoque de faux verrouillages.
+Lock delay ≈ `max-miss × (interval + ~3 s)`, about 3 minutes by default. Raise `--max-miss` if your phone's Wi-Fi sleeps and causes false locks.
 
-L'installateur est **idempotent** : relance-le pour changer un réglage. Il remplace aussi l'ancien service `presence-lock` s'il existe et réutilise `/etc/luks-keys/usbkey.key` si elle fonctionne.
+The installer is **idempotent**: re-run it to change a setting. It also replaces the old `presence-lock` service if present, and reuses `/etc/luks-keys/usbkey.key` if it still works.
 
-## Utilisation
+## Usage
 
 ```bash
-presence-luks status                 # état du service, du tel, de la partition
-journalctl -u presence-luks -f       # logs en direct
-sudo systemctl restart presence-luks # après modif de la config
+presence-luks status                 # service, phone and partition state
+journalctl -u presence-luks -f       # live logs
+sudo systemctl restart presence-luks # after editing the config
 ```
 
-Config : `/etc/presence-luks/presence-luks.conf`.
+Config file: `/etc/presence-luks/presence-luks.conf`.
 
-### Envoyer des fichiers depuis Windows
+### Copying files from Windows
 
-Le dossier `docs/` (créé à l'installation) appartient à ton utilisateur. Dans PowerShell :
+The `docs/` folder (created at install time) belongs to your user. In PowerShell:
 
 ```powershell
-scp C:\Users\toi\Documents\fichier.pdf ofunkie@192.168.1.XX:/mnt/usbkey/docs/
-scp -r C:\Users\toi\Documents\MonDossier ofunkie@192.168.1.XX:/mnt/usbkey/docs/
+scp C:\Users\you\Documents\file.pdf ofunkie@192.168.1.XX:/mnt/usbkey/docs/
+scp -r C:\Users\you\Documents\MyFolder ofunkie@192.168.1.XX:/mnt/usbkey/docs/
 ```
 
-Ou avec WinSCP (SFTP). Quand la partition est verrouillée, le `scp` **échoue** : c'est voulu. Le point de montage est protégé par `chattr +i`, donc rien ne peut s'écrire en clair sur la carte SD.
+WinSCP (SFTP) works too. While the partition is locked, `scp` **fails**, on purpose: the mount point is protected with `chattr +i`, so nothing can be written unencrypted to the SD card.
 
-## Désinstallation
+## Uninstall
 
 ```bash
-sudo ./install.sh --uninstall           # retire le service, garde la clé auto
-sudo ./install.sh --uninstall --purge   # retire aussi /etc/presence-luks
+sudo ./install.sh --uninstall           # remove the service, keep the auto key
+sudo ./install.sh --uninstall --purge   # also remove /etc/presence-luks
 ```
 
-Les données restent sur la partition chiffrée. Avec `--purge`, seule ta passphrase LUKS les déverrouille.
+Your data stays on the encrypted partition. After `--purge`, only your LUKS passphrase can unlock it.
 
-## Dépannage
+## Troubleshooting
 
-| Symptôme | Piste |
+| Symptom | What to check |
 |---|---|
-| Ne se déverrouille pas | `ping 192.168.1.11` et `ip neigh show 192.168.1.11` : la MAC doit correspondre à `PHONE_MAC` |
-| « échec du verrouillage » | un processus utilise la partition : `sudo lsof /mnt/usbkey` (ferme les terminaux dans ce dossier) |
-| Faux verrouillages à la maison | augmente `MAX_MISS`, ou désactive l'économie d'énergie wifi du tel |
-| Ne verrouille jamais | le tel reste joignable (wifi pas vraiment coupé) : teste en mode avion |
-| La MAC a changé | `ip neigh`, puis mets à jour `PHONE_MAC` dans la config et la réservation DHCP |
+| Never unlocks | `ping 192.168.1.11` and `ip neigh show 192.168.1.11`: the MAC must match `PHONE_MAC` |
+| Log says "échec du verrouillage" (lock failed) | A process is using the partition: `sudo lsof /mnt/usbkey` (close terminals inside that folder) |
+| False locks while at home | Raise `MAX_MISS`, or disable Wi-Fi power saving on the phone |
+| Never locks | The phone is still reachable (Wi-Fi not really off): test with airplane mode |
+| MAC changed | Run `ip neigh`, then update `PHONE_MAC` in the config and the DHCP reservation |
 
-## Sécurité : ce que ça protège, et ce que ça ne protège pas
+Note: the daemon's log messages are currently in French (`déverrouillé` = unlocked, `verrouillé` = locked).
 
-- ✔ Vol de la clé USB seule : illisible sans le Pi.
-- ✔ Pi éteint ou hors de chez toi : la partition reste verrouillée.
-- ✘ **Ce n'est pas une authentification forte.** Quelqu'un sur ton wifi qui usurpe l'IP et la MAC du tel peut déclencher le déverrouillage.
-- ✘ **Le fichier clé est sur la carte SD du Pi** (`/etc/presence-luks/keyfile`, root uniquement). Vol du Pi entier avec la clé, puis démarrage chez toi avec le tel présent : accès possible. Pour aller plus loin : chiffrer aussi la SD, ou passer à un challenge SSH signé par le tel.
-- Garde ta **passphrase** : c'est le seul accès si le fichier clé est perdu (SD morte).
-- Sauvegarde l'en-tête LUKS, à stocker ailleurs que sur le Pi :
+## Security: what this does and doesn't protect
+
+- ✔ Theft of the USB drive alone: unreadable without the Pi.
+- ✔ Pi powered off or away from your home network: the partition stays locked.
+- ✘ **This is not strong authentication.** Someone on your Wi-Fi who spoofs the phone's IP and MAC can trigger the unlock.
+- ✘ **The key file lives on the Pi's SD card** (`/etc/presence-luks/keyfile`, root-only). If the whole Pi is stolen together with its key and booted at your place while the phone is present, access is possible. To go further: encrypt the SD card too, or move to a signed SSH challenge from the phone.
+- Keep your **passphrase**: it is the only way in if the key file is lost (dead SD card).
+- Back up the LUKS header and store it somewhere other than the Pi:
   `sudo cryptsetup luksHeaderBackup /dev/sda1 --header-backup-file usbkey-header.img`
 
-## Fonctionnement
+## How it works
 
-| Fichier | Rôle |
+| File | Role |
 |---|---|
-| `install.sh` | Installation, format, désinstallation |
-| `presence-luks` | Démon (`run`), `lock`, `status` |
-| `presence-luks.service` | Unité systemd (verrouille à l'arrêt via `ExecStopPost`) |
+| `install.sh` | Install, format, uninstall |
+| `presence-luks` | Daemon (`run`), `lock`, `status` |
+| `presence-luks.service` | systemd unit (locks on stop via `ExecStopPost`) |
 
-Présence = `ping` réussi **et** MAC correcte dans la table ARP. Le verrouillage attend `MAX_MISS` absences consécutives.
+Presence = successful `ping` **and** the correct MAC in the ARP table. Locking waits for `MAX_MISS` consecutive misses.
 
-## Licence
+## License
 
 MIT
