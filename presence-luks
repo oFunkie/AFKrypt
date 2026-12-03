@@ -1,0 +1,91 @@
+#!/usr/bin/env bash
+# Usage :
+#   presence-luks run      boucle de surveillance (lancée par systemd)
+#   presence-luks lock     démonte et verrouille immédiatement
+#   presence-luks status   affiche l'état courant
+set -u
+
+CONF="${PRESENCE_LUKS_CONF:-/etc/presence-luks/presence-luks.conf}"
+[[ -r $CONF ]] || { echo "Config introuvable : $CONF" >&2; exit 1; }
+# shellcheck disable=SC1090
+source "$CONF"
+
+: "${INTERVAL:=30}" "${MAX_MISS:=5}" "${PHONE_MAC:=}"
+DEV="/dev/disk/by-uuid/$DEVICE_UUID"
+MAPPER="/dev/mapper/$MAPPER_NAME"
+
+log() { echo "$*"; }   # systemd capture stdout dans le journal
+
+present() {
+  ping -c2 -W2 "$PHONE_IP" >/dev/null 2>&1 || return 1
+  [[ -z $PHONE_MAC ]] && return 0
+  ip neigh show "$PHONE_IP" | grep -qi "$PHONE_MAC"
+}
+
+unlock() {
+  [[ -e $DEV ]] || { log "clé USB introuvable ($DEVICE_UUID)"; return 1; }
+  if [[ ! -e $MAPPER ]]; then
+    cryptsetup open "$DEV" "$MAPPER_NAME" --key-file "$KEY_FILE" || return 1
+  fi
+  mountpoint -q "$MOUNT_POINT" || mount "$MAPPER" "$MOUNT_POINT"
+}
+
+lock() {
+  if mountpoint -q "$MOUNT_POINT"; then
+    umount "$MOUNT_POINT" || return 1
+  fi
+  if [[ -e $MAPPER ]]; then
+    cryptsetup close "$MAPPER_NAME" || return 1
+  fi
+  return 0
+}
+
+run() {
+  local miss=0 warned=0
+  mkdir -p "$MOUNT_POINT" 2>/dev/null
+  trap 'log "arrêt du service"; exit 0' TERM INT
+  log "surveillance de $PHONE_IP (${PHONE_MAC:-MAC non vérifiée}), verrouillage après $MAX_MISS absences de ${INTERVAL}s"
+
+  while true; do
+    if present; then
+      miss=0
+      if [[ ! -e $MAPPER ]] || ! mountpoint -q "$MOUNT_POINT"; then
+        if unlock; then
+          log "déverrouillé"; warned=0
+        else
+          (( warned )) || log "échec du déverrouillage"
+          warned=1
+        fi
+      fi
+    else
+      miss=$(( miss + 1 ))
+      if (( miss >= MAX_MISS )) && [[ -e $MAPPER ]]; then
+        if lock; then
+          log "verrouillé"; warned=0
+        else
+          (( warned )) || log "échec du verrouillage (fichiers ouverts ? voir : lsof $MOUNT_POINT)"
+          warned=1
+        fi
+      fi
+    fi
+    sleep "$INTERVAL" &
+    wait $!
+  done
+}
+
+status() {
+  echo "Service    : $(systemctl is-active presence-luks 2>/dev/null)"
+  if present; then echo "Téléphone  : présent ($PHONE_IP)"; else echo "Téléphone  : absent ($PHONE_IP)"; fi
+  if [[ -e $MAPPER ]]; then echo "Partition  : déverrouillée"; else echo "Partition  : verrouillée"; fi
+  if mountpoint -q "$MOUNT_POINT"; then
+    echo "Montage    : $MOUNT_POINT"
+    df -h "$MOUNT_POINT" | tail -1
+  fi
+}
+
+case "${1:-}" in
+  run)    run ;;
+  lock)   lock ;;
+  status) status ;;
+  *) echo "Usage : $(basename "$0") {run|lock|status}" >&2; exit 2 ;;
+esac

@@ -1,0 +1,15 @@
+[Unit]
+Description=Déverrouille la partition LUKS quand mon téléphone est sur le LAN
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+ExecStart=/usr/local/bin/presence-luks run
+ExecStopPost=/usr/local/bin/presence-luks lock
+Restart=always
+RestartSec=5
+SyslogIdentifier=presence-luks
+
+[Install]
+WantedBy=multi-user.target
